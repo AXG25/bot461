@@ -1,32 +1,87 @@
 # 🤖 wa-bot — Bot de WhatsApp con GPT
 
-Bot personal de WhatsApp que responde con OpenAI (GPT) **solo en un grupo de pruebas** donde estás tú solo.
+Bot personal de WhatsApp que obedece tus órdenes **desde un grupo privado** donde estás tú solo: conversa con GPT, **redacta y envía mensajes a tus contactos** (al momento o programados) y **vigila que la conexión con WhatsApp no se quede colgada**.
 Corre en tu VPS (Contabo) como un servicio de EasyPanel y usa **Evolution API** (Baileys) para hablar con WhatsApp.
 
 > ⚠️ **Vía no oficial.** Evolution API/Baileys simulan WhatsApp Web. WhatsApp no lo permite en sus términos y **puede banear el número**. Para reducir el riesgo: nada de envíos masivos, nada de escribir a gente que no te tiene agendado.
 
 ---
 
-## 1. Qué hace el bot, exactamente
+## 1. Chuleta de comandos
 
-1. Tú escribes un mensaje de texto en el grupo **"🤖 Bot pruebas"** desde tu WhatsApp (número de la instancia `abi`).
-2. WhatsApp → **Evolution API** recibe el mensaje y lo manda por webhook al bot.
-3. El bot comprueba que el mensaje cumple **todas** estas condiciones (si no, lo ignora):
-   - es un mensaje nuevo (`messages.upsert`),
-   - viene del grupo configurado (`GROUP_JID`),
-   - lo enviaste **tú** (`fromMe = true`),
-   - es texto (no foto, audio, sticker…),
-   - **no** empieza por 🤖 (para no responderse a sí mismo).
-4. Manda el texto a **OpenAI** (`MODEL`, por defecto `gpt-4o-mini`) con la instrucción: *"Eres un asistente útil en WhatsApp. Responde breve y en español."*
-5. Envía la respuesta al grupo a través de Evolution API, **empezando con 🤖**.
-6. Si algo falla (OpenAI sin saldo, key mala, Evolution caída…), manda al grupo **"🤖 ⚠️ <error>"** para que lo veas en el móvil.
+Todo se escribe en el grupo **"🤖 Bot pruebas"**. Las respuestas del bot empiezan siempre por 🤖.
+
+| Escribes | Qué hace |
+|---|---|
+| `✏️ dile a mi mamá que la quiero` | Redacta el mensaje con GPT y **se lo envía ya** a "mamá". Te confirma en el grupo qué envió. |
+| `✏️ dile a mamá que no olvide la cita, envíaselo mañana a las 10` | Lo redacta y lo **programa** para mañana a las 10:00 (hora de Colombia). |
+| `📇 mamá 573001234567` | Guarda a "mamá" en la agenda del bot (número con código de país, sin `+`). |
+| `📋` | Lista los mensajes programados (numerados) y la agenda. |
+| `❌ 2` | Cancela el programado número 2 de la lista. |
+| Cualquier otra cosa | Conversa con GPT (pregunta-respuesta). |
+
+> El ✏️ vale con o sin el "variation selector" (`✏️` o `✏`): basta con que el mensaje **empiece** por el lápiz.
+
+---
+
+## 2. Qué hace el bot, exactamente
+
+### 2.1 Filtro de entrada (vale para todos los comandos)
+Evolution API manda al bot **todos** los eventos de tu WhatsApp. El bot solo actúa si el mensaje cumple **todo** esto; si no, lo ignora (pero lo reenvía a n8n, ver 2.6):
+- es un mensaje nuevo (`messages.upsert`),
+- viene del grupo configurado (`GROUP_JID`),
+- lo enviaste **tú** (`fromMe = true`),
+- es texto (no foto, audio, sticker…),
+- **no** empieza por 🤖 (para no responderse a sí mismo),
+- tiene **menos de 2 minutos** de antigüedad (para que, al reconectar, los mensajes viejos que WhatsApp reenvía **no vuelvan a ejecutar** un ✏️),
+- no lo ha procesado ya (se recuerda el ID de cada mensaje mientras el bot está encendido).
+
+### 2.2 ✏️ Redactar y enviar
+1. Tu instrucción va a OpenAI, que devuelve tres cosas: **para** (a quién, tal como lo dijiste: "mamá"), **mensaje** (ya redactado, en primera persona, natural, cálido, breve, sin firma ni "soy un asistente") y **cuándo** (fecha/hora si pediste enviarlo más tarde, o nada).
+2. El bot busca el destinatario:
+   - si escribiste un **número** (`✏️ dile al 573001234567 que…`), usa ese;
+   - si no, lo busca en la **agenda** (`📇`). La búsqueda ignora mayúsculas, tildes y "mi/el/la/al" → "Mi Mamá" = "mamá" = "mama".
+   - **Si no lo encuentra, NO adivina**: te pide que lo guardes con `📇`. En cuanto lo guardes, envía (o programa) ese mismo mensaje pendiente, sin tener que repetirlo.
+   - ¿Por qué no busca en tus contactos de WhatsApp? Evolution solo conoce el nombre que **cada persona se puso a sí misma**, no cómo la tienes guardada tú. Adivinar con eso podría mandar el mensaje a la persona equivocada.
+3. Si no hay "cuándo" (o es dentro de menos de 1 minuto) → **envía ya** y te confirma: `🤖 ✅ Enviado a mamá: «…»`.
+4. Si hay "cuándo" → lo **programa** y te confirma la fecha y el texto exacto.
+
+### 2.3 🗓️ Mensajes programados
+- Se guardan en el disco del VPS (`/data/state.json`, volumen persistente `data`), así que **sobreviven a reinicios y redespliegues**.
+- Cada 30 segundos el bot mira si hay alguno vencido y lo envía. Te avisa en el grupo: `🤖 ✅ Enviado (programado) a mamá: «…»`.
+- Si el bot estuvo apagado a la hora prevista, lo envía en cuanto vuelve a arrancar.
+- Primero lo borra de la lista y luego lo envía: si algo falla a mitad, **prefiere no enviar a enviar dos veces**. Si falla, te avisa con `⚠️`.
+- Horas siempre en **hora de Colombia** (`TZ=America/Bogota`).
+
+### 2.4 💬 Conversación
+Cualquier mensaje que no sea un comando va a OpenAI con la instrucción *"Eres un asistente útil en WhatsApp. Responde breve y en español."* y la respuesta vuelve al grupo. Sin memoria: cada mensaje se responde por separado.
+
+### 2.5 🩺 Vigilante de conexión (watchdog)
+Problema real que tuvimos: la conexión con WhatsApp puede quedarse **"zombi"** — Evolution dice *conectado*, puede enviar, pero **no recibe nada**.
+El bot lo detecta así:
+1. Apunta la hora de cada mensaje que **te llega de cualquier persona** (en cualquier chat).
+2. Cada 5 minutos, **solo de 7:00 a 23:00**, si llevas **90 min sin recibir nada** → **reinicia la conexión** de `abi` en silencio (normalmente lo arregla y no te enteras).
+3. Si **90 min después** sigue sin llegar nada → te escribe en el grupo: `⚠️ Llevo N min sin recibir mensajes… hay que volver a escanear el QR`. Avisa una sola vez por episodio.
+4. En cuanto vuelve a llegar un mensaje, todo se resetea.
+
+¿Por qué 90 min? Medimos tus últimos 7 días: de día, pasar más de 60 min sin recibir nada ocurre ~6 veces/semana y más de 120 min, ~2. Con 90 min hay pocos reinicios innecesarios (inofensivos) y los cuelgues se detectan rápido. De noche no actúa porque el silencio es normal.
+
+Límite honesto: **no puede re-escanear el QR por ti**. Si WhatsApp desvincula el dispositivo, solo puede avisarte.
+
+### 2.6 Reenvío a n8n
+El webhook de Evolution solo admite **una URL** por instancia. Antes apuntaba a n8n; ahora apunta al bot.
+Para no romper nada, **el bot reenvía cada evento, tal cual, a la URL antigua de n8n** (`FORWARD_URL`).
+Consecuencia: **si el bot se cae, n8n deja de recibir mensajes de `abi`.**
+
+### 2.7 Errores
+Si algo falla (OpenAI sin saldo, key mala, Evolution caída…), el bot escribe en el grupo **"🤖 ⚠️ <error>"** para que lo veas en el móvil.
 
 ### Lo que el bot NO hace
-- ❌ No lee ni responde ningún otro chat ni grupo. Todo lo demás se ignora.
-- ❌ No responde a mensajes de otras personas (aunque las añadas al grupo, solo reacciona a los tuyos).
-- ❌ No tiene memoria: cada mensaje se responde por separado, sin contexto de los anteriores.
+- ❌ No obedece órdenes desde ningún otro chat, ni de otras personas (aunque las añadas al grupo).
+- ❌ No adivina destinatarios: o número, o agenda `📇`.
+- ❌ No tiene memoria de conversación.
 - ❌ No procesa audios, imágenes ni documentos.
-- ❌ No guarda nada: no tiene base de datos. (Evolution API sí guarda el historial de WhatsApp en su Postgres, como antes.)
+- ❌ No envía mensajes repetidos/recurrentes (solo una vez por programación).
 
 ### Reenvío a n8n
 El webhook de Evolution solo admite **una URL** por instancia. Antes apuntaba a n8n; ahora apunta al bot.
@@ -35,7 +90,7 @@ Consecuencia: **si el bot se cae, n8n deja de recibir mensajes de `abi`.**
 
 ---
 
-## 2. Arquitectura
+## 3. Arquitectura
 
 ```
  Tu móvil (WhatsApp)
@@ -65,11 +120,11 @@ Los servicios se hablan por la **red interna** de Docker (`n8n_evolution-api`, `
 
 ---
 
-## 3. Archivos
+## 4. Archivos
 
 | Archivo | Para qué |
 |---|---|
-| `bot.mjs` | Todo el bot (~70 líneas, sin dependencias). Servidor HTTP en el puerto 3000. |
+| `bot.mjs` | Todo el bot (~230 líneas, sin dependencias). Servidor HTTP en el puerto 3000 + autotest (`node bot.mjs test`). |
 | `deploy.sh` | Sube `bot.mjs` a EasyPanel y redespliega. Antes ejecuta el autotest. |
 | `README.md` | Esto. |
 
@@ -83,7 +138,7 @@ Es decir: al arrancar, el contenedor decodifica el código y lo ejecuta. No se c
 
 ---
 
-## 4. Variables de entorno (EasyPanel → `n8n` → `bot` → Entorno)
+## 5. Variables de entorno (EasyPanel → `n8n` → `bot` → Entorno)
 
 | Variable | Valor | Qué hace |
 |---|---|---|
@@ -95,13 +150,17 @@ Es decir: al arrancar, el contenedor decodifica el código y lo ejecuta. No se c
 | `MODEL` | `gpt-4o-mini` | Modelo de OpenAI. Cámbialo aquí si quieres otro |
 | `FORWARD_URL` | URL del webhook de n8n | Adónde se reenvía cada evento. Vacía = no reenvía |
 | `BOT_B64` | *(código en base64)* | El propio bot. Lo actualiza `deploy.sh` |
+| `TZ` | `America/Bogota` | Zona horaria para "mañana a las 10", el vigilante y las fechas que muestra |
+| `DATA_DIR` | `/data` (por defecto) | Carpeta del volumen persistente (`state.json`: agenda + programados) |
 | `PORT` | `3000` (por defecto) | Puerto interno |
+
+**Volumen:** el servicio `bot` tiene un volumen `data` montado en `/data` (EasyPanel → `bot` → *Montajes*). Si lo borras, se pierden la agenda y los programados.
 
 > 🔐 Las variables van **en el servicio `bot`**, no en las variables del proyecto `n8n`: el bot no lee las del proyecto.
 
 ---
 
-## 5. Uso diario
+## 6. Uso diario
 
 - **Probar:** escribe en el grupo "🤖 Bot pruebas". Respuesta en 2–5 segundos.
 - **Ver logs:** EasyPanel → `n8n` → `bot` → *Registros*. Verás `bot on :3000` al arrancar y los errores.
@@ -109,7 +168,7 @@ Es decir: al arrancar, el contenedor decodifica el código y lo ejecuta. No se c
   Para devolverle los eventos a n8n directamente, en Evolution: webhook de `abi` → URL de n8n.
 - **Cambiar el modelo o el tono:** el modelo en `MODEL`; el tono está en `bot.mjs` (el mensaje `system`). Cambia y ejecuta `deploy.sh`.
 
-## 6. Cambiar el código y desplegar
+## 7. Cambiar el código y desplegar
 
 ```bash
 node bot.mjs test                       # autotest (debe imprimir "ok")
@@ -120,7 +179,7 @@ Requisitos: `node` 22+, `curl`, `jq`. El token se crea en EasyPanel → Settings
 
 ---
 
-## 7. Costes
+## 8. Costes
 
 | Cosa | Coste |
 |---|---|
@@ -129,13 +188,13 @@ Requisitos: `node` 22+, `curl`, `jq`. El token se crea en EasyPanel → Settings
 
 Recomendado: pon un **límite de gasto** en tu cuenta de OpenAI.
 
-## 8. Seguridad
+## 9. Seguridad
 
 - El bot no está expuesto a internet; solo Evolution (dentro del VPS) le habla.
 - Keys solo en variables del servicio `bot`. Nunca en el repo (`.gitignore` excluye `.env`).
 - Si una key se filtra: créala de nuevo en OpenAI / Evolution, actualiza la variable y pulsa *Implementar*.
 
-## 9. Problemas comunes
+## 10. Problemas comunes
 
 | Síntoma | Causa probable | Solución |
 |---|---|---|
@@ -146,7 +205,8 @@ Recomendado: pon un **límite de gasto** en tu cuenta de OpenAI.
 | No responde y en Evolution no aparecen tus mensajes nuevos, aunque `abi` dice *open* | Sesión "zombi" de Baileys: parece conectada pero no recibe | 1) Evolution → `abi` → *Restart*. 2) Si sigue igual: *Logout* y volver a escanear el QR (WhatsApp → Dispositivos vinculados). El historial no se pierde |
 | Responde en bucle | Alguien quitó el prefijo 🤖 | Restaura `PREFIX` en `bot.mjs` |
 
-## 10. Historial de cambios
+## 11. Historial de cambios
 
 - **2026-12-01** — Versión inicial: respuestas GPT en el grupo de pruebas, reenvío a n8n, errores visibles en el grupo. Instancia `misheru` eliminada.
 - **2026-12-01** — `abi` revinculado por QR tras quedarse sin recibir mensajes. Probado de punta a punta desde el móvil.
+- **2026-12-01** — ✏️ redactar y enviar, 🗓️ programados persistentes, 📇 agenda, 📋 lista, ❌ cancelar, 🩺 vigilante de conexión, filtro anti-mensajes-viejos. Probado: envío inmediato, alias pendiente, programado que se envía a su hora tras reiniciar el bot.
