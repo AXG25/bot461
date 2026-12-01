@@ -35,6 +35,14 @@ API de EasyPanel (tRPC, `https://panel.axg25.com/api/trpc/<ruta>`):
   - `projects.inspectProject` / `updateProjectEnv`
 
 ## Cómo probar de punta a punta
+
+> ⛔ **Incidente del 2026-12-01:** una prueba de Claude enviada al agente real coincidió con el usuario usando el grupo. Como el agente comparte la memoria de conversación del grupo, mezcló ambas cosas y **envió un mensaje real a un contacto del usuario (Dany)**. Por eso:
+> - **NUNCA mandes órdenes de prueba en lenguaje natural al agente real** (paso 3 con texto tipo "dile a…") sin avisar antes al usuario y confirmar que no está usando el grupo.
+> - Para probar **redacción, tono o reglas del agente**, usa `dry-run.mjs`: misma lógica, cero WhatsApp:
+>   `OPENAI_API_KEY=<leída del servicio bot> NODE_USE_ENV_PROXY=1 NODE_EXTRA_CA_CERTS=/root/.ccr/ca-bundle.crt node dry-run.mjs "dile a mamá que…"`.
+>   Las dos variables de proxy son necesarias en la nube de Claude Code: el `fetch` de Node no usa el proxy por defecto.
+> - El paso 3 con webhooks falsos sirve para la **tubería** (que llega, se transcribe, responde). Usa órdenes de **solo lectura** ("muéstrame los contactos") y solo cuando el usuario sepa que vas a probar.
+
 1. `node bot.mjs test` (autotest; usa una carpeta temporal y no toca `/data`).
 2. Prueba real: el bot no tiene dominio público. Crea una ruta **temporal** con `domains.createDomain`:
    `{"id":"bottest01","host":"evolution.axg25.com","path":"/bot-test","https":true,"middlewares":[],"certificateResolver":"","wildcard":false,"destinationType":"service","serviceDestination":{"protocol":"http","port":3000,"path":"/","projectName":"n8n","serviceName":"bot"}}`

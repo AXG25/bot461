@@ -68,7 +68,7 @@ No hay comandos que memorizar. Estos son solo ejemplos:
 > También puedes usar el número directamente: "dile al 573001234567 que llego tarde".
 
 ### ¿Lo redacta él o lo manda tal cual?
-- **"Dile que…"** → **lo redacta él**: en primera persona, como si lo escribieras tú; lo más natural, cálido y amable posible, breve, **sin emojis** y sin firma.
+- **"Dile que…"** → **lo redacta él**: en primera persona, como si lo escribieras tú; lo más natural, cálido y amable posible (de 1 a 3 frases, con un saludo o un buen deseo), **sin emojis**, sin firma y **sin inventar nada** que no hayas dicho. Ejemplo: "dile a mamá que gracias por el almuerzo" → "Hola, mamá. Solo quería agradecerte por el almuerzo de hoy."
 - **"Envíale este mensaje: …"** → lo manda **tal cual**, palabra por palabra.
 
 ### Programar un mensaje
@@ -379,4 +379,4 @@ En la práctica, **1.000 órdenes ≈ 0,30 USD**. Cada mensaje cuesta un poco m�
 - **2026-12-01**: Borrar contactos y ayuda; código comentado en español; README con guías paso a paso; el grupo pasa a llamarse "Mensajes programados".
 - **2026-12-01**: **Agente con herramientas:** se acabaron los emojis y ahora se le habla con lenguaje natural. Tiene memoria corta de conversación, programados con ID fijo (cancelar ya no se confunde), envío directo sin pedir confirmación y formato propio de WhatsApp. Probado: guardar, listar, enviar, programar, listar programados, cancelar ("cancélalo") y borrar contacto.
 - **2026-12-01**: 🎤 **Notas de voz** (transcripción con Whisper; la respuesta muestra lo que entendió) y `CLAUDE.md` con el contexto para futuras sesiones de Claude. Probado con una nota de voz sintética de punta a punta.
-- **2026-12-01**: Los mensajes que redacta el bot son lo más naturales, cálidos y amables posible, y **sin emojis**.
+- **2026-12-01**: Redacción más natural, cálida y amable, **sin emojis** y sin inventar hechos. Nuevo `dry-run.mjs` para probar la redacción sin enviar nada (tras un incidente: una prueba se mezcló con el uso real y le llegó un mensaje a un contacto).
