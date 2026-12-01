@@ -143,8 +143,10 @@ Recomendado: pon un **límite de gasto** en tu cuenta de OpenAI.
 | `🤖 ⚠️ OpenAI 429` | Sin saldo o límite de OpenAI | Recarga créditos / sube el límite |
 | `🤖 ⚠️ OpenAI 404 model` | El modelo ya no existe | Cambia `MODEL` |
 | No responde nada | Bot apagado, webhook cambiado o `abi` desconectado | Mira *Registros* del bot; en Evolution, que `abi` esté *open* y su webhook sea `http://n8n_bot:3000` |
+| No responde y en Evolution no aparecen tus mensajes nuevos, aunque `abi` dice *open* | Sesión "zombi" de Baileys: parece conectada pero no recibe | 1) Evolution → `abi` → *Restart*. 2) Si sigue igual: *Logout* y volver a escanear el QR (WhatsApp → Dispositivos vinculados). El historial no se pierde |
 | Responde en bucle | Alguien quitó el prefijo 🤖 | Restaura `PREFIX` en `bot.mjs` |
 
 ## 10. Historial de cambios
 
 - **2026-12-01** — Versión inicial: respuestas GPT en el grupo de pruebas, reenvío a n8n, errores visibles en el grupo. Instancia `misheru` eliminada.
+- **2026-12-01** — `abi` revinculado por QR tras quedarse sin recibir mensajes. Probado de punta a punta desde el móvil.
