@@ -42,6 +42,7 @@ const {
   GROUP_JID,                                  // ID del grupo "Mensajes programados": único chat que acepta órdenes
   OPENAI_API_KEY,                             // tu clave de OpenAI (secreta)
   MODEL = 'gpt-4o-mini',                      // modelo de OpenAI que se usa
+  TRANSCRIBE_MODEL = 'whisper-1',             // modelo de OpenAI que pasa tus audios a texto
   FORWARD_URL,                                // webhook de n8n: le reenviamos copia de todo
   // carpeta que no se borra al reiniciar (volumen). En el autotest, una temporal para no tocar tus datos.
   DATA_DIR = TEST ? fs.mkdtempSync(`${os.tmpdir()}/wabot-`) : '/data',
@@ -83,7 +84,10 @@ export const norm = (s) => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toL
   .replace(/^(a\s+)?(mi|mis|al|a la|la|el)\s+/, '').trim();
 
 // incoming: recibe el aviso que manda Evolution y decide si es una orden tuya.
-// Devuelve { id, text } si hay que hacerle caso, o null si hay que ignorarlo.
+// Devuelve null si hay que ignorarlo, o:
+//   { id, text }              → si escribiste texto
+//   { id, key, audio: true, base64 } → si mandaste un audio (nota de voz).
+//      base64 = el audio ya incluido en el aviso, o null si hay que pedírselo a Evolution.
 // "now" es la hora actual en segundos (se puede pasar otra en el autotest).
 export function incoming(body, now = Date.now() / 1000) {
   // Solo mensajes nuevos. Evolution manda otros eventos (actualizaciones, historial...).
@@ -93,10 +97,12 @@ export function incoming(body, now = Date.now() / 1000) {
   if (d.key?.remoteJid !== GROUP_JID || !d.key?.fromMe) return null;
   // Nada de mensajes viejos reenviados al reconectar.
   if (d.messageTimestamp && now - Number(d.messageTimestamp) > MAX_AGE_S) return null;
+  // ¿Es un audio? Lo marcamos; se transcribe después (ver transcribe(), sección 4).
+  if (d.message?.audioMessage) return { id: d.key.id, key: d.key, audio: true, base64: d.message.base64 ?? null };
   // El texto puede venir en dos sitios según cómo lo escribió WhatsApp
   // (mensaje simple o "extendido", p. ej. si lleva un enlace).
   const text = d.message?.conversation ?? d.message?.extendedTextMessage?.text;
-  // Sin texto (foto, audio, sticker...) o respuesta del propio bot → ignorar.
+  // Sin texto (foto, sticker, documento...) o respuesta del propio bot → ignorar.
   if (!text || text.startsWith(PREFIX.trim())) return null;
   return { id: d.key.id, text: text.trim() };
 }
@@ -163,6 +169,7 @@ async function openai(messages, tools) {
 //   path: qué acción, p. ej. "/message/sendText/abi" (enviar texto) o
 //         "/instance/restart/abi" (reiniciar la conexión).
 //   body: los datos de esa acción (opcional).
+// Devuelve la respuesta de Evolution ya convertida en objeto (o null si no trae datos).
 async function evo(path, body) {
   const r = await fetch(`${EVO_URL}${path}`, {
     method: 'POST',
@@ -170,6 +177,31 @@ async function evo(path, body) {
     body: body && JSON.stringify(body),
   });
   if (!r.ok) throw new Error(`Evolution ${r.status}: ${await r.text()}`);
+  return r.json().catch(() => null);
+}
+
+// transcribe: convierte tu nota de voz en texto.
+//   1) Si el audio no venía dentro del aviso, se lo pedimos a Evolution
+//      (/chat/getBase64FromMediaMessage), que lo descarga de WhatsApp.
+//   2) El audio viene en "base64" (texto); lo convertimos a bytes (Buffer).
+//   3) Se lo mandamos a OpenAI (/audio/transcriptions) como si subiéramos un
+//      archivo "audio.ogg" (el formato de las notas de voz de WhatsApp).
+//   4) OpenAI devuelve el texto de lo que dijiste.
+async function transcribe({ key, base64 }) {
+  const b64 = base64 ?? (await evo(`/chat/getBase64FromMediaMessage/${INSTANCE}`, { message: { key } }))?.base64;
+  if (!b64) throw new Error('no pude descargar el audio');
+  const form = new FormData();
+  form.append('file', new Blob([Buffer.from(b64, 'base64')], { type: 'audio/ogg' }), 'audio.ogg');
+  form.append('model', TRANSCRIBE_MODEL);
+  form.append('language', 'es'); // ayuda a que entienda mejor el español
+  const r = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${OPENAI_API_KEY}` },
+    body: form,
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error(`OpenAI audio ${r.status}: ${j.error?.message}`);
+  return j.text.trim();
 }
 
 // Atajos para no repetir código:
@@ -304,7 +336,10 @@ let history = [];
 //   2) si OpenAI pide usar herramientas → las ejecutamos y le devolvemos el resultado,
 //   3) si OpenAI contesta con texto → esa es la respuesta final: la enviamos al grupo.
 // El límite de 5 vueltas evita que se quede en bucle gastando tokens.
-async function agent(text) {
+// "heard" = la orden vino de un audio: la respuesta empieza mostrando lo que
+// entendió (🎤 «…»), para que puedas comprobar que lo oyó bien.
+async function agent(text, heard = false) {
+  const said = heard ? `🎤 «${text}»\n\n` : '';
   history.push({ role: 'user', content: text });
   const now = new Date().toLocaleString('es-CO', { dateStyle: 'full', timeStyle: 'short', hour12: false });
   const messages = [
@@ -317,7 +352,7 @@ async function agent(text) {
     if (!msg.tool_calls?.length) {                     // respuesta final en texto
       history.push({ role: 'assistant', content: msg.content });
       history = history.slice(-HISTORY_MAX);           // recortar la memoria
-      return reply(msg.content);
+      return reply(said + msg.content);
     }
     for (const call of msg.tool_calls) {               // ejecutar cada herramienta pedida
       const tool = TOOLS[call.function.name];
@@ -328,7 +363,7 @@ async function agent(text) {
       messages.push({ role: 'tool', tool_call_id: call.id, content: String(result) });
     }
   }
-  return reply('⚠️ Me lié con esa petición. ¿Me la repites de otra forma?');
+  return reply(`${said}⚠️ Me lié con esa petición. ¿Me la repites de otra forma?`);
 }
 
 // -----------------------------------------------------------------------------
@@ -400,6 +435,10 @@ if (TEST) {
   assert.equal(incoming(msg(GROUP_JID, false, 'hola'), now), null);              // de otra persona → no
   assert.equal(incoming(msg(GROUP_JID, true, 'viejo', now - 600), now), null);   // de hace 10 min → no
   assert.equal(incoming({ event: 'send.message' }), null);                        // otro tipo de evento → no
+  // audios: se aceptan (y se marcan como audio), con o sin el base64 incluido
+  const voz = (b64) => ({ event: 'messages.upsert', data: { key: { id: 'a', remoteJid: GROUP_JID, fromMe: true }, messageTimestamp: now, message: { audioMessage: {}, ...(b64 && { base64: b64 }) } } });
+  assert.deepEqual(incoming(voz('QUJD'), now), { id: 'a', key: { id: 'a', remoteJid: GROUP_JID, fromMe: true }, audio: true, base64: 'QUJD' });
+  assert.equal(incoming(voz(), now).base64, null);
   // norm() y resolve(): nombres y números
   assert.equal(norm('mi Mamá'), 'mama');
   assert.equal(resolve('mi mamá', { mama: '57300' }), '57300');
@@ -461,8 +500,14 @@ if (TEST) {
       if (!m || seen.has(m.id)) return;
       seen.add(m.id);
 
-      // Pasársela al agente. Si algo falla, te lo contamos en el grupo con ⚠️.
-      try { await agent(m.text); } catch (e) { console.error(e.message); reply(`⚠️ ${e.message}`).catch(() => {}); }
+      // Pasársela al agente (si es audio, primero se transcribe a texto).
+      // Si algo falla, te lo contamos en el grupo con ⚠️.
+      try {
+        if (!m.audio) return await agent(m.text);
+        const text = await transcribe(m);
+        if (!text) return await reply('🎤 No entendí nada en el audio. ¿Lo repites?');
+        await agent(text, true);
+      } catch (e) { console.error(e.message); reply(`⚠️ ${e.message}`).catch(() => {}); }
     });
   }).listen(PORT, () => console.log(`bot on :${PORT}`));
 }

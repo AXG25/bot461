@@ -6,6 +6,7 @@ Un **agente de IA** que vive en tu VPS y al que le hablas **con lenguaje normal*
 - ✉️ **Redactar y enviar mensajes** a tus contactos: "dile a mi mamá que la quiero".
 - 🗓️ **Programarlos:** "envíale a Jaramillo mañana a las 8 de la mañana que llego tarde".
 - 📋 **Ver y cancelar programados:** "muéstrame los mensajes programados", "cancela el de mi mamá".
+- 🎤 **Entender tus notas de voz:** le hablas por audio igual que por texto.
 - 💬 **Conversar** contigo como un ChatGPT.
 - 🩺 **Vigilar** que la conexión con WhatsApp no se quede colgada, y arreglarla sola.
 
@@ -31,7 +32,7 @@ Un **agente de IA** que vive en tu VPS y al que le hablas **con lenguaje normal*
 
 ## 1. Cómo hablarle (ejemplos)
 
-Escribe **en el grupo "Mensajes programados"**, como le hablarías a una persona. Sus respuestas empiezan siempre por 🤖.
+Escribe **o mándale una nota de voz** en el grupo "Mensajes programados", como le hablarías a una persona. Sus respuestas empiezan siempre por 🤖.
 No hay comandos que memorizar. Estos son solo ejemplos:
 
 | Quieres… | Puedes escribir, por ejemplo |
@@ -47,6 +48,8 @@ No hay comandos que memorizar. Estos son solo ejemplos:
 | Cancelar | "cancela el mensaje de Jaramillo" / "cancélalo" |
 | Saber qué puede hacer | "¿qué puedes hacer?" |
 | Cualquier otra cosa | Se pone a conversar contigo |
+
+**Audios:** mándale una nota de voz con cualquiera de estas órdenes. Te responde empezando con 🎤 «lo que entendió», para que compruebes que lo oyó bien.
 
 **Recuerda la conversación** reciente: puedes decir "cancélalo" justo después de programar algo, o pasarle el número cuando te lo pida.
 
@@ -124,17 +127,23 @@ Evolution le manda al bot **todo** lo que pasa en tu WhatsApp, y el bot lo filtr
 | Es un mensaje nuevo | Evolution también manda actualizaciones (leído, entregado…), que no son órdenes. |
 | Está en el grupo "Mensajes programados" | Ningún otro chat puede darle órdenes. |
 | Lo escribiste **tú** | Aunque metas a alguien en el grupo, no podrá controlar el bot. |
-| Es texto | Fotos, audios y stickers se ignoran. |
+| Es texto **o nota de voz** | Fotos, stickers y documentos se ignoran. |
 | **No** empieza por 🤖 | Las respuestas del bot salen de tu número; sin esta regla se respondería a sí mismo en bucle. |
 | Tiene menos de 2 minutos | Al reconectar, WhatsApp reenvía mensajes viejos; así una orden de hace horas no se vuelve a ejecutar. |
 | No lo procesó ya | Por si Evolution manda el mismo aviso dos veces. |
 
-### 3.4 Memoria de conversación
+### 3.4 🎤 Notas de voz
+1. Evolution manda el audio dentro del aviso (en base64). Si no viene, el bot se lo pide con `/chat/getBase64FromMediaMessage`.
+2. El bot se lo manda a OpenAI (**Whisper**, variable `TRANSCRIBE_MODEL`) en español, y recibe el texto.
+3. Ese texto va al agente **exactamente igual que si lo hubieras escrito**.
+4. La respuesta empieza con `🎤 «lo que entendió»`. Si oyó mal, verás el error antes que nada. Ojo: si oyó mal una orden de envío, el envío ya se hizo, así que para mensajes importantes revisa el 🎤.
+
+### 3.5 Memoria de conversación
 - El agente recuerda tus **últimos 10 intercambios** (tus mensajes y sus respuestas finales). Por eso entiende "cancélalo" o "sí, ese número".
-- Esa memoria vive **solo en RAM**: se borra al reiniciar o redesplegar el bot. La **agenda y los programados no se borran**, porque están en disco (3.5).
+- Esa memoria vive **solo en RAM**: se borra al reiniciar o redesplegar el bot. La **agenda y los programados no se borran**, porque están en disco (3.6).
 - Más memoria significaría más tokens por mensaje; 10 intercambios es suficiente para órdenes cortas.
 
-### 3.5 🗓️ Cómo funcionan los programados
+### 3.6 🗓️ Cómo funcionan los programados
 - Se guardan en el archivo `/data/state.json` del VPS. Esa carpeta es un volumen que **no se borra al reiniciar ni al redesplegar**.
 - Cada programado tiene un **ID fijo**, así que cancelar nunca se confunde de mensaje.
 - Cada **30 segundos** el bot mira si alguno ya debe enviarse. **No vuelve a llamar a OpenAI**: el texto quedó redactado al programarlo.
@@ -142,7 +151,7 @@ Evolution le manda al bot **todo** lo que pasa en tu WhatsApp, y el bot lo filtr
 - Primero lo quita de la lista y después lo envía. Si algo falla justo en ese momento, **prefiere no enviarlo a enviarlo dos veces**, y te avisa con ⚠️.
 - Todas las horas están en **hora de Colombia** (`TZ=America/Bogota`).
 
-### 3.6 🩺 El vigilante de conexión
+### 3.7 🩺 El vigilante de conexión
 **El problema:** a veces la conexión con WhatsApp se queda "zombi". Evolution dice que está conectada y puede enviar, pero **no le llega ningún mensaje**. Ya nos pasó el 1 de diciembre.
 
 **La solución automática** (no usa OpenAI):
@@ -155,14 +164,14 @@ Evolution le manda al bot **todo** lo que pasa en tu WhatsApp, y el bot lo filtr
 
 **Lo que no puede hacer:** volver a escanear el QR por ti (ver [Revincular WhatsApp](#revincular-whatsapp-escanear-el-qr)).
 
-### 3.7 Copia para n8n
+### 3.8 Copia para n8n
 Cada instancia de Evolution solo puede avisar a **una dirección**. Antes avisaba a tu n8n; ahora avisa al bot, y el bot **le reenvía a n8n una copia de cada aviso, tal cual**. Así lo que tengas en n8n sigue funcionando.
 ⚠️ Consecuencia: **si el bot está apagado, n8n tampoco recibe nada** de ese número.
 
-### 3.8 Lo que el bot NO hace
+### 3.9 Lo que el bot NO hace
 - ❌ No obedece a nadie más ni desde otro chat.
 - ❌ No inventa números: o la agenda, o un número que tú le des.
-- ❌ No entiende audios, fotos ni documentos.
+- ❌ No entiende fotos ni documentos (los audios sí).
 - ❌ No envía mensajes repetitivos (por ejemplo, "todos los lunes"): cada programado sale una vez.
 - ❌ No te dice si el mensaje fue leído; míralo en tu WhatsApp.
 - ❌ No lee tus otros chats para responder por ti.
@@ -206,7 +215,7 @@ Todo el bot está en **un archivo** de unas 300 líneas, **comentado en español
 | 1. Configuración | Variables de entorno y constantes (`PREFIX`, 90 min, 2 min, memoria de 20 mensajes) | — |
 | 2. Funciones puras | Solo calculan, sin enviar nada. Las comprueba el autotest | `norm` (limpia nombres), `incoming` (¿es una orden?), `resolve` (¿qué número?), `isDaytime` |
 | 3. Memoria en disco | Lee y guarda `/data/state.json` (agenda y programados) | `load`, `save` |
-| 4. Exterior | Llamadas a OpenAI y a Evolution | `openai`, `evo`, `sendTo`, `reply`, `when` |
+| 4. Exterior | Llamadas a OpenAI y a Evolution, y transcripción de audios | `openai`, `evo`, `transcribe`, `sendTo`, `reply`, `when` |
 | 5. Herramientas | Lo que el agente **puede hacer** | `TOOLS` (las 6 herramientas), `toolSchema` (las traduce al formato de OpenAI) |
 | 6. Agente | Cómo **decide** | `SYSTEM` (sus reglas), `history` (memoria), `agent` (el bucle pensar → usar herramienta → responder) |
 | 7. Segundo plano | Tareas con reloj | `runDueJobs` (cada 30 s), `watchdog` (cada 5 min) |
@@ -237,6 +246,7 @@ Están en **EasyPanel → proyecto `n8n` → servicio `bot` → Entorno**.
 | `GROUP_JID` | `120363432107942486@g.us` | ID del grupo "Mensajes programados", el único que acepta órdenes. Cambiarle el nombre al grupo no afecta |
 | `OPENAI_API_KEY` | *(secreto)* | Tu key de OpenAI |
 | `MODEL` | `gpt-4o-mini` | Modelo de OpenAI. Tiene que admitir herramientas ("tools") |
+| `TRANSCRIBE_MODEL` | `whisper-1` (por defecto) | Modelo que pasa tus audios a texto. Alternativa más barata: `gpt-4o-mini-transcribe` |
 | `FORWARD_URL` | URL del webhook de n8n | Adónde se reenvía la copia. Si la dejas vacía, no se reenvía |
 | `TZ` | `America/Bogota` | Zona horaria: "mañana a las 8", el vigilante y las fechas que muestra |
 | `BOT_B64` | *(el código)* | El propio `bot.mjs`, codificado. **No lo toques a mano**; lo actualiza `deploy.sh` |
@@ -276,6 +286,11 @@ EASYPANEL_TOKEN=tu_token ./deploy.sh
 - El segundo vuelve a pasar el autotest, sube `bot.mjs` a la variable `BOT_B64` y redespliega. **No toca las demás variables** (keys incluidas).
 - El token se crea en EasyPanel → *Settings* → *Users* → *Generate API token*.
 
+### Seguir trabajando con Claude en otra sesión
+No hace falta usar siempre la misma conversación. Abre una **sesión nueva de Claude Code con este repo** (`AXG25/bot461`) en el mismo entorno de la nube y pídele lo que quieras.
+- El archivo **`CLAUDE.md`** del repo le explica a Claude todo el contexto: que los cambios se despliegan en tu VPS, cómo desplegar y probar sin escribir a tus contactos, y qué no debe tocar.
+- El token de EasyPanel está guardado en el entorno de Claude Code (no en el repo), así que la nueva sesión ya puede desplegar. Si usas otro entorno, te pedirá el token con un formulario seguro.
+
 ### Ver qué está haciendo el bot (logs)
 EasyPanel → `n8n` → `bot` → *Registros*. Verás `bot on :3000` al arrancar, una línea `tool … → …` cada vez que el agente usa una herramienta, los errores y los reinicios del vigilante.
 
@@ -304,6 +319,8 @@ Hace falta si el vigilante te avisa, o si en el panel de Evolution `abi` aparece
 | Programó a una hora rara | Entendió mal la fecha | "cancélalo" y vuelve a pedirlo con la fecha más clara ("el 5 de diciembre a las 10:00") |
 | "⚠️ Me lié con esa petición" | El agente dio más de 5 vueltas sin terminar | Pídelo más simple o en dos pasos |
 | No se acuerda de lo que hablamos | El bot se reinició y la memoria de conversación está solo en RAM | Repite el contexto. La agenda y los programados no se pierden |
+| El 🎤 muestra algo distinto a lo que dijiste | Ruido, audio muy corto o mala pronunciación | Repítelo más claro, o escríbelo. Si pasa a menudo, prueba `TRANSCRIBE_MODEL=gpt-4o-mini-transcribe` |
+| `⚠️ OpenAI audio …` | Error al transcribir | Mira el mensaje; suele ser saldo o key |
 | Se responde a sí mismo en bucle | Alguien quitó el prefijo 🤖 del código | Restaura `PREFIX` en `bot.mjs` |
 
 ---
@@ -316,6 +333,7 @@ Hace falta si el vigilante te avisa, o si en el panel de Evolution `abi` aparece
 |---|---|---|
 | Cualquier orden (guardar, listar, enviar, programar, cancelar) | 2 a 3 (decidir → herramienta → responder) | ~0,0003 USD |
 | Charla | 1 | ~0,0002 USD |
+| Nota de voz | + transcripción | ~0,006 USD por minuto de audio (Whisper) |
 | Envío de programados y vigilante | 0 | 0 |
 
 En la práctica, **1.000 órdenes ≈ 0,30 USD**. Cada mensaje cuesta un poco más que con la versión de emojis, porque cada llamada incluye las reglas, las herramientas y los últimos 10 intercambios, pero sigue siendo muy barato. Recomendado: pon un **límite de gasto** en tu cuenta de OpenAI.
@@ -360,3 +378,4 @@ En la práctica, **1.000 órdenes ≈ 0,30 USD**. Cada mensaje cuesta un poco m�
 - **2026-12-01**: Redactar y enviar, programados persistentes, agenda, lista, cancelar, vigilante de conexión y filtro de mensajes viejos (versión con emojis).
 - **2026-12-01**: Borrar contactos y ayuda; código comentado en español; README con guías paso a paso; el grupo pasa a llamarse "Mensajes programados".
 - **2026-12-01**: **Agente con herramientas:** se acabaron los emojis y ahora se le habla con lenguaje natural. Tiene memoria corta de conversación, programados con ID fijo (cancelar ya no se confunde), envío directo sin pedir confirmación y formato propio de WhatsApp. Probado: guardar, listar, enviar, programar, listar programados, cancelar ("cancélalo") y borrar contacto.
+- **2026-12-01**: 🎤 **Notas de voz** (transcripción con Whisper; la respuesta muestra lo que entendió) y `CLAUDE.md` con el contexto para futuras sesiones de Claude. Probado con una nota de voz sintética de punta a punta.
