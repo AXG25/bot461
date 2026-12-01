@@ -1,11 +1,12 @@
 // =============================================================================
-//  wa-bot — Bot personal de WhatsApp
+//  wa-bot — Bot personal de WhatsApp (agente con herramientas)
 // =============================================================================
 //  Cómo funciona, en una frase:
 //    Evolution API (que está conectada a tu WhatsApp) le avisa a este programa
-//    cada vez que pasa algo (llega o sale un mensaje). Si es una orden tuya en
-//    el grupo "Mensajes programados", el bot la ejecuta (con ayuda de OpenAI cuando
-//    hace falta) y contesta en el mismo grupo.
+//    cada vez que pasa algo. Si es un mensaje tuyo en el grupo "Mensajes
+//    programados", se lo pasa a un AGENTE de OpenAI que entiende lenguaje
+//    natural ("agrega a Jaramillo…", "muéstrame los programados") y que puede
+//    usar HERRAMIENTAS (guardar contactos, enviar o programar mensajes…).
 //
 //  Este archivo es TODO el bot. No usa librerías externas: solo lo que trae
 //  Node.js 22 de serie (servidor web, archivos, fetch para llamar a APIs).
@@ -15,13 +16,17 @@
 //    2. Funciones "puras" (solo calculan; son las que comprueba el autotest)
 //    3. Memoria en disco (agenda de contactos + mensajes programados)
 //    4. Hablar con el exterior (OpenAI y Evolution API)
-//    5. Los comandos (qué hace cada emoji)
-//    6. Tareas en segundo plano (enviar programados + vigilante de conexión)
-//    7. Arranque: autotest  ó  servidor web que recibe los avisos de Evolution
+//    5. Las herramientas del agente (qué puede HACER)
+//    6. El agente (cómo DECIDE qué hacer)
+//    7. Tareas en segundo plano (enviar programados + vigilante de conexión)
+//    8. Arranque: autotest  ó  servidor web que recibe los avisos de Evolution
 // =============================================================================
 
 import http from 'node:http'; // para montar el pequeño servidor web que recibe los avisos
 import fs from 'node:fs';     // para leer y guardar el archivo de memoria en disco
+import os from 'node:os';     // solo para la carpeta temporal del autotest
+
+const TEST = process.argv[2] === 'test'; // ¿estamos en modo autotest? (ver sección 8)
 
 // -----------------------------------------------------------------------------
 // 1. CONFIGURACIÓN
@@ -38,7 +43,8 @@ const {
   OPENAI_API_KEY,                             // tu clave de OpenAI (secreta)
   MODEL = 'gpt-4o-mini',                      // modelo de OpenAI que se usa
   FORWARD_URL,                                // webhook de n8n: le reenviamos copia de todo
-  DATA_DIR = '/data',                         // carpeta que no se borra al reiniciar (volumen)
+  // carpeta que no se borra al reiniciar (volumen). En el autotest, una temporal para no tocar tus datos.
+  DATA_DIR = TEST ? fs.mkdtempSync(`${os.tmpdir()}/wabot-`) : '/data',
   PORT = 3000,                                // puerto donde escucha el bot dentro del VPS
 } = process.env;
 
@@ -52,14 +58,19 @@ const PREFIX = '🤖 ';
 const SILENCE_MS = 90 * 60e3;
 
 // Al reconectar, WhatsApp reenvía mensajes antiguos. Los que tengan más de
-// 120 segundos se ignoran, para no volver a ejecutar un ✏️ de hace horas.
+// 120 segundos se ignoran, para no volver a ejecutar una orden de hace horas.
 const MAX_AGE_S = 120;
+
+// Memoria de conversación: el agente recuerda tus últimos 10 intercambios
+// (20 mensajes) para entender cosas como "sí, guárdalo" o "su número es…".
+// Más memoria = más tokens por mensaje; 10 es suficiente para órdenes cortas.
+const HISTORY_MAX = 20;
 
 // -----------------------------------------------------------------------------
 // 2. FUNCIONES PURAS
 // -----------------------------------------------------------------------------
-// "Puras" = reciben datos y devuelven un resultado, sin enviar nada ni tocar
-// el disco. Por eso se pueden probar fácilmente (ver autotest al final).
+// "Puras" = reciben datos y devuelven un resultado, sin enviar nada.
+// Por eso se pueden probar fácilmente (ver autotest al final).
 // "export" solo significa que otros archivos podrían usarlas.
 
 // norm: deja un nombre "limpio" para poder compararlo.
@@ -90,32 +101,10 @@ export function incoming(body, now = Date.now() / 1000) {
   return { id: d.key.id, text: text.trim() };
 }
 
-// command: mira con qué emoji empieza tu mensaje y lo traduce a una orden.
-// Devuelve un objeto tipo { cmd: 'write', arg: '...' } que luego usa handle().
-export function command(text) {
-  // ✏️ → redactar y enviar. Quitamos el lápiz (con o sin el "\uFE0F", un
-  // carácter invisible que a veces va pegado a los emojis) y nos quedamos con la instrucción.
-  if (text.startsWith('✏')) return { cmd: 'write', arg: text.replace(/^✏\uFE0F?\s*/, '') };
-  // 📇 nombre número → guardar contacto. La expresión regular separa:
-  //   (.+?)          el nombre (lo más corto posible)
-  //   \+?([\d\s-]{8,}) el número: al menos 8 caracteres entre dígitos, espacios y guiones
-  // Si el formato no encaja, devolvemos { cmd: 'alias' } sin datos → mensaje de ayuda.
-  if (text.startsWith('📇')) {
-    const m = text.match(/^📇\s*(.+?)\s+\+?([\d\s-]{8,})$/u);
-    return m ? { cmd: 'alias', name: norm(m[1]), number: m[2].replace(/\D/g, '') } : { cmd: 'alias' };
-  }
-  if (text.startsWith('📋')) return { cmd: 'list' };                                  // 📋 → ver lista
-  if (text.startsWith('❓') || /^ayuda$/i.test(text)) return { cmd: 'help' };          // ❓ o "ayuda"
-  if (text.startsWith('🗑')) return { cmd: 'unalias', name: norm(text.replace(/^🗑\uFE0F?\s*/u, '')) }; // 🗑️ → borrar contacto
-  const c = text.match(/^❌\s*(\d+)/u);                                               // ❌ 2 → cancelar el 2
-  if (c) return { cmd: 'cancel', n: Number(c[1]) };
-  return { cmd: 'chat', arg: text };                                                  // cualquier otra cosa → charlar con GPT
-}
-
 // resolve: convierte "a quién" en un número de teléfono.
-//   - Si lo que te dijo OpenAI ya es un número ("+57 300 123 4567"), se usan sus dígitos.
-//   - Si no, se busca el nombre limpio en la agenda (📇).
-//   - Si no está, devuelve null (y el bot te pedirá que lo guardes; NUNCA adivina).
+//   - Si ya es un número ("+57 300 123 4567"), se usan sus dígitos.
+//   - Si no, se busca el nombre limpio en la agenda.
+//   - Si no está, devuelve null (el agente te preguntará el número; NUNCA adivina).
 export function resolve(para, aliases) {
   const digits = para.replace(/\D/g, '');                                   // solo los dígitos
   if (digits.length >= 8 && /^[\d\s+()-]+$/.test(para)) return digits;      // ¿era un número?
@@ -131,11 +120,12 @@ export function isDaytime(date = new Date()) { const h = date.getHours(); return
 // -----------------------------------------------------------------------------
 // Todo lo que el bot tiene que recordar está en UN archivo: /data/state.json
 //   {
-//     "aliases": { "mama": "573001234567", ... },          ← agenda (📇)
-//     "jobs": [ { id, para, number, mensaje, at }, ... ]   ← programados (🗓️)
+//     "aliases": { "mama": "573001234567", ... },          ← agenda de contactos
+//     "jobs": [ { id, para, number, mensaje, at }, ... ]   ← mensajes programados
 //   }
 // /data es un "volumen": una carpeta del VPS que NO se borra al reiniciar
-// o redesplegar el bot. "at" es la hora de envío en milisegundos.
+// o redesplegar el bot. "at" es la hora de envío en milisegundos; "id" es un
+// número fijo para cada programado (sirve para cancelarlo sin confusiones).
 const FILE = `${DATA_DIR}/state.json`;
 let state = { aliases: {}, jobs: [] }; // valor inicial si el archivo aún no existe
 
@@ -150,23 +140,23 @@ const save = () => { fs.writeFileSync(`${FILE}.tmp`, JSON.stringify(state, null,
 // 4. HABLAR CON EL EXTERIOR
 // -----------------------------------------------------------------------------
 
-// openai: manda una conversación a OpenAI y devuelve su respuesta.
+// openai: manda una conversación a OpenAI y devuelve el mensaje que contesta.
 //   messages: lista de mensajes { role, content }. "system" = instrucciones
-//             para la IA; "user" = lo que dices tú.
-//   json:     si es true, le obligamos a contestar en formato JSON (datos
-//             estructurados) y lo convertimos en un objeto de JavaScript.
-// Si OpenAI responde con error (sin saldo, clave mala...), lanzamos un error
-// que acaba apareciendo en el grupo como "🤖 ⚠️ OpenAI 401: ...".
-async function openai(messages, json = false) {
+//             para la IA; "user" = lo que dices tú; "assistant" = lo que
+//             contestó; "tool" = el resultado de una herramienta.
+//   tools:    la lista de herramientas que la IA puede pedir usar (sección 5).
+// El mensaje devuelto trae o bien texto (content) o bien una petición de usar
+// herramientas (tool_calls). Si OpenAI da error (sin saldo, clave mala...),
+// lanzamos un error que acaba en el grupo como "🤖 ⚠️ OpenAI 401: ...".
+async function openai(messages, tools) {
   const r = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${OPENAI_API_KEY}` },
-    body: JSON.stringify({ model: MODEL, messages, ...(json && { response_format: { type: 'json_object' } }) }),
+    body: JSON.stringify({ model: MODEL, messages, tools }),
   });
   const j = await r.json();
   if (!r.ok) throw new Error(`OpenAI ${r.status}: ${j.error?.message}`);
-  const out = j.choices[0].message.content; // el texto que contestó la IA
-  return json ? JSON.parse(out) : out;
+  return j.choices[0].message;
 }
 
 // evo: llama a la API de Evolution (la que controla tu WhatsApp).
@@ -191,127 +181,166 @@ const reply = (text) => sendTo(GROUP_JID, PREFIX + text);
 const when = (ms) => new Date(ms).toLocaleString('es-CO', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 // -----------------------------------------------------------------------------
-// 5. LOS COMANDOS
+// 5. LAS HERRAMIENTAS DEL AGENTE
 // -----------------------------------------------------------------------------
+// Cada herramienta tiene:
+//   description → le explica a la IA para qué sirve (la IA la lee para decidir)
+//   params      → qué datos necesita; "?" al final = opcional
+//   run         → el código que se ejecuta de verdad. Devuelve un texto que
+//                 la IA lee para saber qué pasó y contártelo.
+// Las herramientas NUNCA lanzan error por un problema "normal" (contacto que no
+// existe, hora mal escrita…): devuelven "ERROR: …" para que la IA te lo explique.
+//
+// Para añadir una herramienta nueva basta con añadir otra entrada aquí.
+export const TOOLS = {
+  guardar_contacto: {
+    description: 'Guarda o actualiza un contacto en la agenda del bot.',
+    params: { nombre: 'Nombre o apodo, ej. "mamá", "Jaramillo"', numero: 'Teléfono con código de país, ej. 573001234567' },
+    run: ({ nombre, numero }) => {
+      const n = String(numero).replace(/\D/g, '');
+      if (n.length < 8) return 'ERROR: número inválido; debe llevar código de país, ej. 573001234567';
+      state.aliases[norm(nombre)] = n;
+      save();
+      return `Guardado: ${norm(nombre)} → +${n}`;
+    },
+  },
+  borrar_contacto: {
+    description: 'Borra un contacto de la agenda. Los mensajes ya programados para él se mantienen.',
+    params: { nombre: 'Nombre del contacto' },
+    run: ({ nombre }) => {
+      if (!(norm(nombre) in state.aliases)) return `ERROR: «${nombre}» no está en la agenda`;
+      delete state.aliases[norm(nombre)];
+      save();
+      return `Borrado: ${norm(nombre)}`;
+    },
+  },
+  listar_contactos: {
+    description: 'Devuelve todos los contactos de la agenda.',
+    params: {},
+    run: () => Object.entries(state.aliases).map(([k, v]) => `${k} → +${v}`).join('\n') || '(agenda vacía)',
+  },
+  enviar_mensaje: {
+    description: 'Envía un mensaje de WhatsApp a un contacto de la agenda o a un número, ya o programado. Úsala SOLO si el usuario pide claramente enviar algo.',
+    params: {
+      para: 'Nombre del contacto en la agenda, o número con código de país',
+      mensaje: 'Texto final EXACTO que recibirá la persona',
+      'cuando?': 'Si es para más tarde: fecha y hora local "YYYY-MM-DDTHH:mm". Omitir para enviar ya.',
+    },
+    run: async ({ para, mensaje, cuando }) => {
+      const number = resolve(para, state.aliases);
+      if (!number) return `ERROR: «${para}» no está en la agenda. Pregúntale al usuario su número y guárdalo antes de enviar.`;
+      const at = cuando ? new Date(cuando).getTime() : null; // sin zona = hora local (TZ del contenedor)
+      if (cuando && Number.isNaN(at)) return `ERROR: no entendí la fecha «${cuando}»`;
+      if (at && at > Date.now() + 60e3) {
+        const id = Date.now();
+        state.jobs.push({ id, para, number, mensaje, at });
+        state.jobs.sort((a, b) => a.at - b.at);
+        save();
+        return `Programado (id ${id}) para ${when(at)} → ${para}: «${mensaje}»`;
+      }
+      await sendTo(number, mensaje);
+      return `Enviado ya a ${para} (+${number}): «${mensaje}»`;
+    },
+  },
+  listar_programados: {
+    description: 'Devuelve los mensajes programados pendientes, con su id.',
+    params: {},
+    run: () => state.jobs.map((j) => `id ${j.id} · ${when(j.at)} → ${j.para}: «${j.mensaje}»`).join('\n') || '(no hay programados)',
+  },
+  cancelar_programado: {
+    description: 'Cancela un mensaje programado por su id (míralo antes con listar_programados).',
+    params: { id: 'El id del programado' },
+    run: ({ id }) => {
+      const j = state.jobs.find((x) => String(x.id) === String(id));
+      if (!j) return `ERROR: no hay programado con id ${id}`;
+      state.jobs = state.jobs.filter((x) => x !== j);
+      save();
+      return `Cancelado: ${when(j.at)} → ${j.para}: «${j.mensaje}»`;
+    },
+  },
+};
 
-// Texto que se muestra con ❓ o "ayuda". Si añades un comando, añádelo aquí también.
-const HELP = `Comandos:
-✏️ dile a mamá que la quiero → redacta y envía ya
-✏️ … envíaselo mañana a las 10 → lo programa
-📇 mamá 573001234567 → guarda contacto
-🗑️ mamá → borra contacto
-📋 → programados y contactos
-❌ 1 → cancela el programado 1
-❓ o ayuda → esta lista
-Cualquier otra cosa → hablo contigo con GPT`;
-
-// Si pides "✏️ dile a Juan..." y Juan no está en la agenda, el mensaje ya
-// redactado se queda aquí esperando. Cuando guardas a Juan con 📇, se envía solo.
-// Vive en memoria: si el bot se reinicia antes de que guardes el contacto, se pierde.
-let pending = null; // { para, mensaje, at }
-
-// draft: le pide a OpenAI que entienda tu instrucción ✏️ y devuelva 3 datos:
-//   para    → a quién ("mamá", "Juan" o un número)
-//   mensaje → el texto ya redactado como si lo escribieras tú
-//   cuando  → "2026-12-02T10:00" si pediste enviarlo más tarde, o null
-// Le decimos la fecha y hora actuales para que entienda "mañana", "el viernes", etc.
-async function draft(instruction) {
-  const now = new Date();
-  return openai([
-    { role: 'system', content: `Eres el asistente personal del usuario. Te pide que mandes un mensaje de WhatsApp a alguien.
-Devuelve SOLO JSON: {"para": string, "mensaje": string, "cuando": string|null}
-- "para": a quién, tal como lo nombra el usuario (ej. "mamá", "Juan", o un número).
-- "mensaje": el mensaje ya redactado, en primera persona como si lo escribiera el usuario, natural, cálido, breve, en español. Sin comillas, sin firma, sin mencionar que eres un asistente.
-- "cuando": si pide enviarlo en un momento futuro, la fecha/hora local en formato "YYYY-MM-DDTHH:mm"; si no, null.
-Ahora es ${now.toLocaleString('es-CO', { dateStyle: 'full', timeStyle: 'short', hour12: false })} (hora local del usuario; "cuando" también va en hora local).` },
-    { role: 'user', content: instruction },
-  ], true);
-}
-
-// deliver: con el mensaje ya redactado, decide qué hacer:
-//   1) ¿sé quién es? Si no → lo deja pendiente y te pide el contacto.
-//   2) ¿es para más tarde (más de 1 minuto)? → lo guarda en programados.
-//   3) si no → lo envía ya.
-async function deliver({ para, mensaje, at }) {
-  const number = resolve(para, state.aliases);
-  if (!number) {
-    pending = { para, mensaje, at };
-    return reply(`No sé quién es «${para}». Guárdalo así y lo envío:\n📇 ${norm(para)} 573001234567`);
-  }
-  if (at && at > Date.now() + 60e3) {
-    state.jobs.push({ id: Date.now(), para, number, mensaje, at });
-    state.jobs.sort((a, b) => a.at - b.at); // ordenados por hora: así el "1" de 📋 es el más próximo
-    save();
-    return reply(`🗓️ Programado para ${when(at)} → ${para}:\n«${mensaje}»\n\n📋 para ver pendientes · ❌ N para cancelar`);
-  }
-  await sendTo(number, mensaje);
-  return reply(`✅ Enviado a ${para}:\n«${mensaje}»`);
-}
-
-// handle: el "director". Recibe tu mensaje, averigua qué comando es y lo ejecuta.
-async function handle(text) {
-  const c = command(text);
-
-  // ✏️ Redactar → OpenAI redacta → convertimos la hora a milisegundos → deliver().
-  if (c.cmd === 'write') {
-    const d = await draft(c.arg);
-    const at = d.cuando ? new Date(d.cuando).getTime() : null; // sin zona = hora local (TZ del contenedor)
-    if (d.cuando && Number.isNaN(at)) return reply(`No entendí la hora «${d.cuando}». Prueba de nuevo.`);
-    return deliver({ para: d.para, mensaje: d.mensaje, at });
-  }
-
-  // 📇 Guardar contacto. Si había un mensaje esperando por ese contacto, se envía ahora.
-  if (c.cmd === 'alias') {
-    if (!c.name) return reply('Formato: 📇 nombre 573001234567 (con código de país)');
-    state.aliases[c.name] = c.number;
-    save();
-    await reply(`📇 Guardado: ${c.name} → +${c.number}`);
-    if (pending && norm(pending.para) === c.name) { const p = pending; pending = null; return deliver(p); }
-    return;
-  }
-
-  // ❓ Ayuda.
-  if (c.cmd === 'help') return reply(HELP);
-
-  // 🗑️ Borrar contacto (no toca los mensajes ya programados para él).
-  if (c.cmd === 'unalias') {
-    if (!(c.name in state.aliases)) return reply(`No tengo a «${c.name}» en la agenda. Mírala con 📋`);
-    delete state.aliases[c.name];
-    save();
-    return reply(`🗑️ Borrado de la agenda: ${c.name}`);
-  }
-
-  // 📋 Lista de programados (numerados desde 1) y de contactos.
-  if (c.cmd === 'list') {
-    const jobs = state.jobs.map((j, i) => `${i + 1}. ${when(j.at)} → ${j.para}: «${j.mensaje.slice(0, 60)}»`);
-    const al = Object.entries(state.aliases).map(([k, v]) => `${k} → +${v}`);
-    return reply(`🗓️ Programados:\n${jobs.join('\n') || '(ninguno)'}\n\n📇 Contactos:\n${al.join('\n') || '(ninguno)'}`);
-  }
-
-  // ❌ Cancelar el programado número N (el mismo número que muestra 📋).
-  if (c.cmd === 'cancel') {
-    const [j] = state.jobs.splice(c.n - 1, 1); // splice saca el elemento de la lista
-    if (!j) return reply(`No hay programado número ${c.n}. Mira la lista con 📋`);
-    save();
-    return reply(`❌ Cancelado: ${when(j.at)} → ${j.para}`);
-  }
-
-  // 💬 Nada de lo anterior → charla normal con GPT (sin memoria de mensajes anteriores).
-  return reply(await openai([
-    { role: 'system', content: 'Eres un asistente útil en WhatsApp. Responde breve y en español.' },
-    { role: 'user', content: c.arg },
-  ]));
-}
+// toolSchema: traduce TOOLS al formato que pide la API de OpenAI
+// (JSON Schema). Todos los parámetros son texto; los que acaban en "?" son opcionales.
+export const toolSchema = () => Object.entries(TOOLS).map(([name, t]) => ({
+  type: 'function',
+  function: {
+    name,
+    description: t.description,
+    parameters: {
+      type: 'object',
+      properties: Object.fromEntries(Object.entries(t.params).map(([k, d]) => [k.replace('?', ''), { type: 'string', description: d }])),
+      required: Object.keys(t.params).filter((k) => !k.endsWith('?')),
+    },
+  },
+}));
 
 // -----------------------------------------------------------------------------
-// 6. TAREAS EN SEGUNDO PLANO
+// 6. EL AGENTE
+// -----------------------------------------------------------------------------
+
+// Las instrucciones fijas del agente. Se le añade la fecha/hora actual en cada
+// mensaje para que entienda "mañana", "el viernes a las 8", etc.
+const SYSTEM = `Eres el asistente personal de WhatsApp del usuario. Hablas con él en un grupo privado. Responde breve, en español y en tono cercano.
+Puedes gestionar su agenda de contactos y enviar o programar mensajes de WhatsApp en su nombre usando las herramientas.
+Reglas:
+- Usa enviar_mensaje SOLO si el usuario pide claramente enviar o programar un mensaje.
+- Si el usuario da el texto literal ("envíale este mensaje: …"), envíalo tal cual. Si pide algo como "dile que la quiero", redáctalo tú: en primera persona, como si lo escribiera él, natural, cálido y breve, sin firma y sin decir que eres un asistente.
+- No pidas confirmación antes de enviar: envía directamente (el usuario lo quiere así) y luego confirma qué enviaste.
+- Si el contacto no está en la agenda, pregunta su número. Cuando te lo dé, guárdalo y entonces envía.
+- Nunca inventes números de teléfono.
+- Tras enviar o programar, confirma a quién, cuándo y el texto exacto entre «».
+- Para cancelar, mira primero los programados y cancela por id. No le muestres los id al usuario.
+- Si pregunta qué puedes hacer, explícaselo con ejemplos.
+- Si no es una orden, simplemente conversa.
+- Formato de WhatsApp: *negrita* con UN asterisco, _cursiva_ con guion bajo, listas con "-". Nunca Markdown (nada de **, # ni tablas).`;
+
+// Memoria corta de la conversación del grupo (solo en RAM: se borra al reiniciar).
+// Guarda solo tus mensajes y las respuestas finales del bot, no los pasos internos.
+let history = [];
+
+// agent: el cerebro. Recibe tu mensaje y repite hasta 5 veces:
+//   1) le manda a OpenAI: instrucciones + historial + herramientas disponibles,
+//   2) si OpenAI pide usar herramientas → las ejecutamos y le devolvemos el resultado,
+//   3) si OpenAI contesta con texto → esa es la respuesta final: la enviamos al grupo.
+// El límite de 5 vueltas evita que se quede en bucle gastando tokens.
+async function agent(text) {
+  history.push({ role: 'user', content: text });
+  const now = new Date().toLocaleString('es-CO', { dateStyle: 'full', timeStyle: 'short', hour12: false });
+  const messages = [
+    { role: 'system', content: `${SYSTEM}\nAhora es ${now} (hora local del usuario; usa esta hora local para "cuando").` },
+    ...history,
+  ];
+  for (let i = 0; i < 5; i++) {
+    const msg = await openai(messages, toolSchema());
+    messages.push(msg);
+    if (!msg.tool_calls?.length) {                     // respuesta final en texto
+      history.push({ role: 'assistant', content: msg.content });
+      history = history.slice(-HISTORY_MAX);           // recortar la memoria
+      return reply(msg.content);
+    }
+    for (const call of msg.tool_calls) {               // ejecutar cada herramienta pedida
+      const tool = TOOLS[call.function.name];
+      let result;
+      try { result = tool ? await tool.run(JSON.parse(call.function.arguments || '{}')) : 'ERROR: herramienta desconocida'; }
+      catch (e) { result = `ERROR: ${e.message}`; }   // p. ej. Evolution caída al enviar
+      console.log(`tool ${call.function.name} → ${String(result).slice(0, 120)}`);
+      messages.push({ role: 'tool', tool_call_id: call.id, content: String(result) });
+    }
+  }
+  return reply('⚠️ Me lié con esa petición. ¿Me la repites de otra forma?');
+}
+
+// -----------------------------------------------------------------------------
+// 7. TAREAS EN SEGUNDO PLANO
 // -----------------------------------------------------------------------------
 
 // runDueJobs: se ejecuta cada 30 segundos. Envía los programados cuya hora ya llegó.
+// No usa OpenAI: el texto ya quedó redactado al programarlo.
 async function runDueJobs() {
   for (const j of state.jobs.filter((j) => j.at <= Date.now())) {
     // Primero lo quitamos de la lista y guardamos, DESPUÉS enviamos.
-    // Si el bot se cae justo en medio, el mensaje no se envía (y lo ves en 📋 que ya no está),
+    // Si el bot se cae justo en medio, el mensaje no se envía,
     // pero nunca se envía dos veces a tu contacto.
     state.jobs = state.jobs.filter((x) => x !== j);
     save();
@@ -330,7 +359,7 @@ let lastInbound = Date.now();
 let restartedAt = 0;
 let alerted = false;
 
-// Se ejecuta cada 5 minutos.
+// Se ejecuta cada 5 minutos. No usa OpenAI.
 async function watchdog() {
   const quiet = Date.now() - lastInbound;               // cuánto tiempo llevas sin recibir nada
   if (quiet < SILENCE_MS || !isDaytime()) return;       // menos de 90 min, o es de noche → todo normal
@@ -349,16 +378,17 @@ async function watchdog() {
 }
 
 // -----------------------------------------------------------------------------
-// 7. ARRANQUE
+// 8. ARRANQUE
 // -----------------------------------------------------------------------------
 // El archivo se puede ejecutar de dos formas:
-//   node bot.mjs test  → AUTOTEST: comprueba las funciones puras y termina ("ok").
+//   node bot.mjs test  → AUTOTEST: comprueba las piezas y termina ("ok").
 //   node bot.mjs       → MODO NORMAL: arranca el servidor y se queda escuchando.
 
-if (process.argv[2] === 'test') {
+if (TEST) {
   // ---- AUTOTEST ----
   // assert.equal(a, b) revienta con un error si a y b no son iguales.
   // Si todo coincide, al final imprime "ok". deploy.sh no despliega si esto falla.
+  // Usa una carpeta temporal en vez de /data (ver DATA_DIR), así no toca tus datos reales.
   const assert = (await import('node:assert')).default;
   const now = 1_800_000_000; // una hora fija inventada, para que la prueba sea siempre igual
   // msg(): fabrica un aviso de Evolution de mentira, para probar incoming().
@@ -370,17 +400,6 @@ if (process.argv[2] === 'test') {
   assert.equal(incoming(msg(GROUP_JID, false, 'hola'), now), null);              // de otra persona → no
   assert.equal(incoming(msg(GROUP_JID, true, 'viejo', now - 600), now), null);   // de hace 10 min → no
   assert.equal(incoming({ event: 'send.message' }), null);                        // otro tipo de evento → no
-  // command(): cada emoji se traduce a su orden
-  assert.deepEqual(command('✏️ dile a mi mamá que la quiero'), { cmd: 'write', arg: 'dile a mi mamá que la quiero' });
-  assert.deepEqual(command('✏ hola'), { cmd: 'write', arg: 'hola' });
-  assert.deepEqual(command('📇 Mamá 57 300 123 4567'), { cmd: 'alias', name: 'mama', number: '573001234567' });
-  assert.deepEqual(command('📇 mamá'), { cmd: 'alias' });                         // sin número → formato incorrecto
-  assert.deepEqual(command('❌ 2'), { cmd: 'cancel', n: 2 });
-  assert.deepEqual(command('📋'), { cmd: 'list' });
-  assert.deepEqual(command('🗑️ Mi Mamá'), { cmd: 'unalias', name: 'mama' });
-  assert.deepEqual(command('❓'), { cmd: 'help' });
-  assert.deepEqual(command('Ayuda'), { cmd: 'help' });
-  assert.equal(command('qué hora es').cmd, 'chat');
   // norm() y resolve(): nombres y números
   assert.equal(norm('mi Mamá'), 'mama');
   assert.equal(resolve('mi mamá', { mama: '57300' }), '57300');
@@ -389,6 +408,22 @@ if (process.argv[2] === 'test') {
   // isDaytime(): 3 de la mañana no, 10 de la mañana sí
   assert.equal(isDaytime(new Date(2026, 0, 1, 3)), false);
   assert.equal(isDaytime(new Date(2026, 0, 1, 10)), true);
+  // Herramientas (sin enviar nada de verdad: solo programamos a futuro)
+  assert.match(TOOLS.guardar_contacto.run({ nombre: 'Jaramillo', numero: '+57 300 111 2222' }), /jaramillo → \+573001112222/);
+  assert.match(TOOLS.guardar_contacto.run({ nombre: 'x', numero: '123' }), /^ERROR/);
+  assert.match(TOOLS.listar_contactos.run(), /jaramillo/);
+  assert.match(await TOOLS.enviar_mensaje.run({ para: 'Pérez', mensaje: 'hola' }), /^ERROR.*agenda/);   // no adivina
+  assert.match(await TOOLS.enviar_mensaje.run({ para: 'jaramillo', mensaje: 'hola', cuando: 'mañana' }), /^ERROR.*fecha/);
+  const prog = await TOOLS.enviar_mensaje.run({ para: 'Jaramillo', mensaje: 'Buenos días', cuando: '2099-01-01T08:00' });
+  const id = prog.match(/id (\d+)/)[1];
+  assert.match(TOOLS.listar_programados.run(), new RegExp(`id ${id}.*Buenos días`));
+  assert.match(TOOLS.cancelar_programado.run({ id }), /^Cancelado/);
+  assert.match(TOOLS.cancelar_programado.run({ id }), /^ERROR/);                                         // ya no existe
+  assert.match(TOOLS.borrar_contacto.run({ nombre: 'jaramillo' }), /^Borrado/);
+  // El esquema que se manda a OpenAI: 6 herramientas, "cuando" opcional
+  const schema = toolSchema();
+  assert.equal(schema.length, 6);
+  assert.deepEqual(schema.find((t) => t.function.name === 'enviar_mensaje').function.parameters.required, ['para', 'mensaje']);
   console.log('ok');
 } else {
   // ---- MODO NORMAL ----
@@ -426,8 +461,8 @@ if (process.argv[2] === 'test') {
       if (!m || seen.has(m.id)) return;
       seen.add(m.id);
 
-      // Ejecutarla. Si algo falla, te lo contamos en el grupo con ⚠️.
-      try { await handle(m.text); } catch (e) { console.error(e.message); reply(`⚠️ ${e.message}`).catch(() => {}); }
+      // Pasársela al agente. Si algo falla, te lo contamos en el grupo con ⚠️.
+      try { await agent(m.text); } catch (e) { console.error(e.message); reply(`⚠️ ${e.message}`).catch(() => {}); }
     });
   }).listen(PORT, () => console.log(`bot on :${PORT}`));
 }
