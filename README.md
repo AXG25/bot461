@@ -16,6 +16,7 @@ Todo se escribe en el grupo **"🤖 Bot pruebas"**. Las respuestas del bot empie
 | `✏️ dile a mi mamá que la quiero` | Redacta el mensaje con GPT y **se lo envía ya** a "mamá". Te confirma en el grupo qué envió. |
 | `✏️ dile a mamá que no olvide la cita, envíaselo mañana a las 10` | Lo redacta y lo **programa** para mañana a las 10:00 (hora de Colombia). |
 | `📇 mamá 573001234567` | Guarda a "mamá" en la agenda del bot (número con código de país, sin `+`). |
+| `🗑️ mamá` | Borra a "mamá" de la agenda (no toca los mensajes ya programados para ella). |
 | `📋` | Lista los mensajes programados (numerados) y la agenda. |
 | `❌ 2` | Cancela el programado número 2 de la lista. |
 | Cualquier otra cosa | Conversa con GPT (pregunta-respuesta). |

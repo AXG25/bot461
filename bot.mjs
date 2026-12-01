@@ -40,6 +40,7 @@ export function command(text) {
     return m ? { cmd: 'alias', name: norm(m[1]), number: m[2].replace(/\D/g, '') } : { cmd: 'alias' };
   }
   if (text.startsWith('📋')) return { cmd: 'list' };
+  if (text.startsWith('🗑')) return { cmd: 'unalias', name: norm(text.replace(/^🗑️?\s*/u, '')) };
   const c = text.match(/^❌\s*(\d+)/u);
   if (c) return { cmd: 'cancel', n: Number(c[1]) };
   return { cmd: 'chat', arg: text };
@@ -136,6 +137,12 @@ async function handle(text) {
     if (pending && norm(pending.para) === c.name) { const p = pending; pending = null; return deliver(p); }
     return;
   }
+  if (c.cmd === 'unalias') {
+    if (!(c.name in state.aliases)) return reply(`No tengo a «${c.name}» en la agenda. Mírala con 📋`);
+    delete state.aliases[c.name];
+    save();
+    return reply(`🗑️ Borrado de la agenda: ${c.name}`);
+  }
   if (c.cmd === 'list') {
     const jobs = state.jobs.map((j, i) => `${i + 1}. ${when(j.at)} → ${j.para}: «${j.mensaje.slice(0, 60)}»`);
     const al = Object.entries(state.aliases).map(([k, v]) => `${k} → +${v}`);
@@ -199,6 +206,7 @@ if (process.argv[2] === 'test') {
   assert.deepEqual(command('📇 mamá'), { cmd: 'alias' });
   assert.deepEqual(command('❌ 2'), { cmd: 'cancel', n: 2 });
   assert.deepEqual(command('📋'), { cmd: 'list' });
+  assert.deepEqual(command('🗑️ Mi Mamá'), { cmd: 'unalias', name: 'mama' });
   assert.equal(command('qué hora es').cmd, 'chat');
   assert.equal(norm('mi Mamá'), 'mama');
   assert.equal(resolve('mi mamá', { mama: '57300' }), '57300');
