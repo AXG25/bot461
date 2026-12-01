@@ -46,6 +46,7 @@ No hay comandos que memorizar. Estos son solo ejemplos:
 | Programar | "mándale a Jaramillo mañana a las 8 de la mañana que llego tarde" |
 | Ver programados | "muéstrame los mensajes programados" |
 | Cancelar | "cancela el mensaje de Jaramillo" / "cancélalo" |
+| Escribir a un grupo | "busca el grupo de la familia y guárdalo como familia", luego "dile a la familia que llego a las 7" (pide confirmación) |
 | Saber qué puede hacer | "¿qué puedes hacer?" |
 | Cualquier otra cosa | Se pone a conversar contigo |
 
@@ -380,3 +381,4 @@ En la práctica, **1.000 órdenes ≈ 0,30 USD**. Cada mensaje cuesta un poco m�
 - **2026-12-01**: **Agente con herramientas:** se acabaron los emojis y ahora se le habla con lenguaje natural. Tiene memoria corta de conversación, programados con ID fijo (cancelar ya no se confunde), envío directo sin pedir confirmación y formato propio de WhatsApp. Probado: guardar, listar, enviar, programar, listar programados, cancelar ("cancélalo") y borrar contacto.
 - **2026-12-01**: 🎤 **Notas de voz** (transcripción con Whisper; la respuesta muestra lo que entendió) y `CLAUDE.md` con el contexto para futuras sesiones de Claude. Probado con una nota de voz sintética de punta a punta.
 - **2026-12-01**: Redacción más natural, cálida y amable, **sin emojis** y sin inventar hechos. Nuevo `dry-run.mjs` para probar la redacción sin enviar nada (tras un incidente: una prueba se mezcló con el uso real y le llegó un mensaje a un contacto).
+- **2026-12-01**: 👥 **Grupos:** "busca el grupo de la familia y guárdalo como familia", luego "dile a la familia que…". A los grupos **siempre pide confirmación** antes de enviar.

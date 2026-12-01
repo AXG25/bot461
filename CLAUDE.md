@@ -13,6 +13,7 @@ El usuario no es programador y quiere que lo hagas tú todo. Háblale en españo
 - VPS Contabo con EasyPanel en `https://panel.axg25.com`, proyecto `n8n`.
 - Servicio `bot`: imagen `node:22-alpine`. El código va en la variable `BOT_B64` (base64 de `bot.mjs`) y tiene un volumen `/data` con `state.json` (agenda y programados).
 - Servicio `evolution-api`: Evolution API v2 (Baileys), instancia `abi` (número personal del usuario), webhook → `http://n8n_bot:3000`. Su clave global es `AUTHENTICATION_API_KEY` en las variables del servicio `evolution-api`.
+- Grupos: herramienta `buscar_grupo` (GET `/group/fetchAllGroups/abi`); los grupos se guardan en la agenda con su ID `…@g.us` y `enviar_mensaje` exige `confirmado="si"`.
 - Grupo de órdenes "Mensajes programados": `120363432107942486@g.us` (`GROUP_JID`).
 - El bot reenvía cada evento al webhook de n8n (`FORWARD_URL`). No lo rompas.
 

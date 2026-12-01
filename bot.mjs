@@ -112,6 +112,7 @@ export function incoming(body, now = Date.now() / 1000) {
 //   - Si no, se busca el nombre limpio en la agenda.
 //   - Si no está, devuelve null (el agente te preguntará el número; NUNCA adivina).
 export function resolve(para, aliases) {
+  if (/@g\.us$/.test(para)) return para;                                    // ya es el ID de un grupo
   const digits = para.replace(/\D/g, '');                                   // solo los dígitos
   if (digits.length >= 8 && /^[\d\s+()-]+$/.test(para)) return digits;      // ¿era un número?
   return aliases[norm(para)] ?? null;                                       // si no, la agenda
@@ -227,8 +228,10 @@ const when = (ms) => new Date(ms).toLocaleString('es-CO', { weekday: 'short', da
 export const TOOLS = {
   guardar_contacto: {
     description: 'Guarda o actualiza un contacto en la agenda del bot.',
-    params: { nombre: 'Nombre o apodo, ej. "mamá", "Jaramillo"', numero: 'Teléfono con código de país, ej. 573001234567' },
+    params: { nombre: 'Nombre o apodo, ej. "mamá", "Jaramillo", "familia"', numero: 'Teléfono con código de país (ej. 573001234567) o ID de grupo (…@g.us)' },
     run: ({ nombre, numero }) => {
+      // Un grupo se guarda con su ID ("…@g.us", sale de buscar_grupo); una persona, con su número.
+      if (/@g\.us$/.test(numero)) { state.aliases[norm(nombre)] = numero; save(); return `Guardado grupo: ${norm(nombre)} → ${numero}`; }
       const n = String(numero).replace(/\D/g, '');
       if (n.length < 8) return 'ERROR: número inválido; debe llevar código de país, ej. 573001234567';
       state.aliases[norm(nombre)] = n;
@@ -257,10 +260,13 @@ export const TOOLS = {
       para: 'Nombre del contacto en la agenda, o número con código de país',
       mensaje: 'Texto final EXACTO que recibirá la persona',
       'cuando?': 'Si es para más tarde: fecha y hora local "YYYY-MM-DDTHH:mm". Omitir para enviar ya.',
+      'confirmado?': '"si" SOLO cuando el usuario ya confirmó explícitamente el envío a un GRUPO',
     },
-    run: async ({ para, mensaje, cuando }) => {
+    run: async ({ para, mensaje, cuando, confirmado }) => {
       const number = resolve(para, state.aliases);
       if (!number) return `ERROR: «${para}» no está en la agenda. Pregúntale al usuario su número y guárdalo antes de enviar.`;
+      // Grupos: un error lo lee mucha gente, así que exigimos confirmación explícita.
+      if (number.endsWith('@g.us') && confirmado !== 'si') return `CONFIRMAR: es un grupo. Muéstrale al usuario el texto «${mensaje}» y pregúntale si lo envía a «${para}». Solo si dice que sí, vuelve a llamar con confirmado="si".`;
       const at = cuando ? new Date(cuando).getTime() : null; // sin zona = hora local (TZ del contenedor)
       if (cuando && Number.isNaN(at)) return `ERROR: no entendí la fecha «${cuando}»`;
       if (at && at > Date.now() + 60e3) {
@@ -272,6 +278,16 @@ export const TOOLS = {
       }
       await sendTo(number, mensaje);
       return `Enviado ya a ${para} (+${number}): «${mensaje}»`;
+    },
+  },
+  buscar_grupo: {
+    description: 'Busca entre los grupos de WhatsApp del usuario por nombre y devuelve su ID (…@g.us) para guardarlo o enviarle.',
+    params: { nombre: 'Parte del nombre del grupo' },
+    run: async ({ nombre }) => {
+      const r = await fetch(`${EVO_URL}/group/fetchAllGroups/${INSTANCE}?getParticipants=false`, { headers: { apikey: EVO_KEY } });
+      if (!r.ok) return `ERROR: Evolution ${r.status}`;
+      const hits = (await r.json()).filter((g) => norm(g.subject ?? '').includes(norm(nombre)));
+      return hits.map((g) => `${g.subject} → ${g.id}`).join('\n') || `No encontré grupos con «${nombre}»`;
     },
   },
   listar_programados: {
@@ -321,6 +337,7 @@ Reglas:
 - No pidas confirmación antes de enviar: envía directamente (el usuario lo quiere así) y luego confirma qué enviaste.
 - Si el contacto no está en la agenda, pregunta su número. Cuando te lo dé, guárdalo y entonces envía.
 - Nunca inventes números de teléfono.
+- Grupos: para escribir a un grupo, búscalo con buscar_grupo (si hay varios, pregunta cuál) y guárdalo en la agenda con su ID. Antes de enviar a un grupo SIEMPRE muestra el texto y pide confirmación; solo tras un "sí" usa confirmado="si".
 - Tras enviar o programar, confirma a quién, cuándo y el texto exacto entre «».
 - Para cancelar, mira primero los programados y cancela por id. No le muestres los id al usuario.
 - Si pregunta qué puedes hacer, explícaselo con ejemplos.
@@ -459,9 +476,15 @@ if (TEST) {
   assert.match(TOOLS.cancelar_programado.run({ id }), /^Cancelado/);
   assert.match(TOOLS.cancelar_programado.run({ id }), /^ERROR/);                                         // ya no existe
   assert.match(TOOLS.borrar_contacto.run({ nombre: 'jaramillo' }), /^Borrado/);
+  // Grupos: se guardan por ID y no se envían sin confirmación
+  assert.match(TOOLS.guardar_contacto.run({ nombre: 'Familia', numero: '123@g.us' }), /grupo: familia → 123@g\.us/);
+  assert.equal(resolve('la familia', state.aliases), '123@g.us');
+  assert.match(await TOOLS.enviar_mensaje.run({ para: 'familia', mensaje: 'hola' }), /^CONFIRMAR/);
+  const progGrupo = await TOOLS.enviar_mensaje.run({ para: 'familia', mensaje: 'hola', cuando: '2099-01-01T08:00', confirmado: 'si' });
+  assert.match(progGrupo, /^Programado/);
   // El esquema que se manda a OpenAI: 6 herramientas, "cuando" opcional
   const schema = toolSchema();
-  assert.equal(schema.length, 6);
+  assert.equal(schema.length, 7);
   assert.deepEqual(schema.find((t) => t.function.name === 'enviar_mensaje').function.parameters.required, ['para', 'mensaje']);
   console.log('ok');
 } else {
