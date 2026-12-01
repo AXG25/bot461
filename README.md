@@ -68,7 +68,7 @@ No hay comandos que memorizar. Estos son solo ejemplos:
 > También puedes usar el número directamente: "dile al 573001234567 que llego tarde".
 
 ### ¿Lo redacta él o lo manda tal cual?
-- **"Dile que…"** → **lo redacta él**: en primera persona, natural, cálido y breve, como si lo escribieras tú y sin firma.
+- **"Dile que…"** → **lo redacta él**: en primera persona, como si lo escribieras tú; lo más natural, cálido y amable posible, breve, **sin emojis** y sin firma.
 - **"Envíale este mensaje: …"** → lo manda **tal cual**, palabra por palabra.
 
 ### Programar un mensaje
@@ -379,3 +379,4 @@ En la práctica, **1.000 órdenes ≈ 0,30 USD**. Cada mensaje cuesta un poco m�
 - **2026-12-01**: Borrar contactos y ayuda; código comentado en español; README con guías paso a paso; el grupo pasa a llamarse "Mensajes programados".
 - **2026-12-01**: **Agente con herramientas:** se acabaron los emojis y ahora se le habla con lenguaje natural. Tiene memoria corta de conversación, programados con ID fijo (cancelar ya no se confunde), envío directo sin pedir confirmación y formato propio de WhatsApp. Probado: guardar, listar, enviar, programar, listar programados, cancelar ("cancélalo") y borrar contacto.
 - **2026-12-01**: 🎤 **Notas de voz** (transcripción con Whisper; la respuesta muestra lo que entendió) y `CLAUDE.md` con el contexto para futuras sesiones de Claude. Probado con una nota de voz sintética de punta a punta.
+- **2026-12-01**: Los mensajes que redacta el bot son lo más naturales, cálidos y amables posible, y **sin emojis**.
