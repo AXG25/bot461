@@ -40,6 +40,7 @@ export function command(text) {
     return m ? { cmd: 'alias', name: norm(m[1]), number: m[2].replace(/\D/g, '') } : { cmd: 'alias' };
   }
   if (text.startsWith('📋')) return { cmd: 'list' };
+  if (text.startsWith('❓') || /^ayuda$/i.test(text)) return { cmd: 'help' };
   if (text.startsWith('🗑')) return { cmd: 'unalias', name: norm(text.replace(/^🗑️?\s*/u, '')) };
   const c = text.match(/^❌\s*(\d+)/u);
   if (c) return { cmd: 'cancel', n: Number(c[1]) };
@@ -90,6 +91,16 @@ const when = (ms) => new Date(ms).toLocaleString('es-CO', { weekday: 'short', da
 
 // ---------- commands ----------
 
+const HELP = `Comandos:
+✏️ dile a mamá que la quiero → redacta y envía ya
+✏️ … envíaselo mañana a las 10 → lo programa
+📇 mamá 573001234567 → guarda contacto
+🗑️ mamá → borra contacto
+📋 → programados y contactos
+❌ 1 → cancela el programado 1
+❓ o ayuda → esta lista
+Cualquier otra cosa → hablo contigo con GPT`;
+
 let pending = null; // draft waiting for an alias: { para, mensaje, at }
 
 async function draft(instruction) {
@@ -137,6 +148,7 @@ async function handle(text) {
     if (pending && norm(pending.para) === c.name) { const p = pending; pending = null; return deliver(p); }
     return;
   }
+  if (c.cmd === 'help') return reply(HELP);
   if (c.cmd === 'unalias') {
     if (!(c.name in state.aliases)) return reply(`No tengo a «${c.name}» en la agenda. Mírala con 📋`);
     delete state.aliases[c.name];
@@ -207,6 +219,8 @@ if (process.argv[2] === 'test') {
   assert.deepEqual(command('❌ 2'), { cmd: 'cancel', n: 2 });
   assert.deepEqual(command('📋'), { cmd: 'list' });
   assert.deepEqual(command('🗑️ Mi Mamá'), { cmd: 'unalias', name: 'mama' });
+  assert.deepEqual(command('❓'), { cmd: 'help' });
+  assert.deepEqual(command('Ayuda'), { cmd: 'help' });
   assert.equal(command('qué hora es').cmd, 'chat');
   assert.equal(norm('mi Mamá'), 'mama');
   assert.equal(resolve('mi mamá', { mama: '57300' }), '57300');

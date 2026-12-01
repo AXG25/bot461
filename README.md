@@ -19,6 +19,7 @@ Todo se escribe en el grupo **"🤖 Bot pruebas"**. Las respuestas del bot empie
 | `🗑️ mamá` | Borra a "mamá" de la agenda (no toca los mensajes ya programados para ella). |
 | `📋` | Lista los mensajes programados (numerados) y la agenda. |
 | `❌ 2` | Cancela el programado número 2 de la lista. |
+| `❓` o `ayuda` | Muestra esta lista de comandos en el propio WhatsApp. |
 | Cualquier otra cosa | Conversa con GPT (pregunta-respuesta). |
 
 > El ✏️ vale con o sin el "variation selector" (`✏️` o `✏`): basta con que el mensaje **empiece** por el lápiz.
