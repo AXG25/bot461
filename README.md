@@ -29,7 +29,7 @@ Un bot que vive en tu VPS y **obedece las órdenes que le escribes en un grupo p
 
 ## 1. Chuleta de comandos
 
-Se escriben **en el grupo "🤖 Bot pruebas"**. Las respuestas del bot empiezan siempre por 🤖.
+Se escriben **en el grupo "Mensajes programados"**. Las respuestas del bot empiezan siempre por 🤖.
 ¿No te acuerdas? Escribe **`❓`** o **`ayuda`** y el bot te manda esta lista.
 
 | Escribes | Qué pasa |
@@ -106,7 +106,7 @@ Evolution le manda al bot **todo** lo que pasa en tu WhatsApp, y el bot lo filtr
 | Condición | Por qué |
 |---|---|
 | Es un mensaje nuevo | Evolution también manda actualizaciones (leído, entregado…), que no son órdenes. |
-| Está en el grupo "🤖 Bot pruebas" | Ningún otro chat puede darle órdenes. |
+| Está en el grupo "Mensajes programados" | Ningún otro chat puede darle órdenes. |
 | Lo escribiste **tú** | Aunque metas a alguien en el grupo, no podrá controlar el bot. |
 | Es texto | Fotos, audios y stickers se ignoran. |
 | **No** empieza por 🤖 | Las respuestas del bot salen de tu número; sin esta regla se respondería a sí mismo en bucle. |
@@ -218,7 +218,7 @@ Están en **EasyPanel → proyecto `n8n` → servicio `bot` → Entorno**.
 | `EVO_URL` | `http://n8n_evolution-api:8080` | Dirección interna de Evolution |
 | `EVO_KEY` | *(secreto)* | Clave de Evolution. Es la misma que `AUTHENTICATION_API_KEY` del servicio `evolution-api` |
 | `INSTANCE` | `abi` | Tu WhatsApp dentro de Evolution |
-| `GROUP_JID` | `120363432107942486@g.us` | ID del grupo "🤖 Bot pruebas", el único que acepta órdenes |
+| `GROUP_JID` | `120363432107942486@g.us` | ID del grupo "Mensajes programados", el único que acepta órdenes |
 | `OPENAI_API_KEY` | *(secreto)* | Tu key de OpenAI |
 | `MODEL` | `gpt-4o-mini` | Modelo de OpenAI |
 | `FORWARD_URL` | URL del webhook de n8n | Adónde se reenvía la copia. Si la dejas vacía, no se reenvía |
@@ -336,3 +336,4 @@ Recomendado: pon un **límite de gasto** en tu cuenta de OpenAI.
 - **2026-12-01**: ✏️ redactar y enviar, 🗓️ programados persistentes, 📇 agenda, 📋 lista, ❌ cancelar, 🩺 vigilante de conexión y filtro de mensajes viejos. Probado: envío inmediato, contacto pendiente y programado que se envía a su hora tras reiniciar el bot.
 - **2026-12-01**: 🗑️ borrar contactos y ❓ ayuda.
 - **2026-12-01**: Código comentado entero en español; README reescrito con guías paso a paso y glosario.
+- **2026-12-01**: El grupo de órdenes pasa a llamarse "Mensajes programados" (mismo grupo, mismo ID; el bot no cambia).

@@ -4,7 +4,7 @@
 //  Cómo funciona, en una frase:
 //    Evolution API (que está conectada a tu WhatsApp) le avisa a este programa
 //    cada vez que pasa algo (llega o sale un mensaje). Si es una orden tuya en
-//    el grupo "🤖 Bot pruebas", el bot la ejecuta (con ayuda de OpenAI cuando
+//    el grupo "Mensajes programados", el bot la ejecuta (con ayuda de OpenAI cuando
 //    hace falta) y contesta en el mismo grupo.
 //
 //  Este archivo es TODO el bot. No usa librerías externas: solo lo que trae
@@ -34,7 +34,7 @@ const {
   EVO_URL = 'http://n8n_evolution-api:8080', // dirección interna de Evolution dentro del VPS
   EVO_KEY,                                    // clave para que Evolution nos obedezca (secreta)
   INSTANCE = 'abi',                           // nombre de tu WhatsApp dentro de Evolution
-  GROUP_JID,                                  // ID del grupo "🤖 Bot pruebas": único chat que acepta órdenes
+  GROUP_JID,                                  // ID del grupo "Mensajes programados": único chat que acepta órdenes
   OPENAI_API_KEY,                             // tu clave de OpenAI (secreta)
   MODEL = 'gpt-4o-mini',                      // modelo de OpenAI que se usa
   FORWARD_URL,                                // webhook de n8n: le reenviamos copia de todo
