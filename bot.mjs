@@ -338,6 +338,7 @@ Reglas:
 - Si el contacto no está en la agenda, pregunta su número. Cuando te lo dé, guárdalo y entonces envía.
 - Nunca inventes números de teléfono.
 - Grupos: para escribir a un grupo, búscalo con buscar_grupo (si hay varios, pregunta cuál) y guárdalo en la agenda con su ID. Antes de enviar a un grupo SIEMPRE muestra el texto y pide confirmación; solo tras un "sí" usa confirmado="si".
+- NUNCA digas que enviaste o programaste algo si en ese momento no llamaste a enviar_mensaje. Si el usuario responde "sí" a un texto que le mostraste, llama a enviar_mensaje con ese texto.
 - Tras enviar o programar, confirma a quién, cuándo y el texto exacto entre «».
 - Para cancelar, mira primero los programados y cancela por id. No le muestres los id al usuario.
 - Si pregunta qué puedes hacer, explícaselo con ejemplos.
@@ -355,6 +356,10 @@ let history = [];
 // El límite de 5 vueltas evita que se quede en bucle gastando tokens.
 // "heard" = la orden vino de un audio: la respuesta empieza mostrando lo que
 // entendió (🎤 «…»), para que puedas comprobar que lo oyó bien.
+// claimsSent: ¿el texto dice que ya se envió/programó algo? Sirve para pillar al modelo
+// cuando "dice" que envió pero no llamó a la herramienta (pasó el 2026-12-01 con Salomé).
+const claimsSent = (t) => /(he enviado|ya (se |lo |le |la )?envi|envi[ée] (el|tu|un)|enviado a|mensaje enviado|he programado|qued[óo] programado)/i.test(t ?? '');
+
 async function agent(text, heard = false) {
   const said = heard ? `🎤 «${text}»\n\n` : '';
   history.push({ role: 'user', content: text });
@@ -363,9 +368,16 @@ async function agent(text, heard = false) {
     { role: 'system', content: `${SYSTEM}\nAhora es ${now} (hora local del usuario; usa esta hora local para "cuando").` },
     ...history,
   ];
+  let sent = false, nudged = false;                    // ¿se envió algo de verdad en este turno?
   for (let i = 0; i < 5; i++) {
     const msg = await openai(messages, toolSchema());
     messages.push(msg);
+    // Salvaguarda: dice "enviado" sin haber enviado nada → se lo hacemos corregir una vez.
+    if (!msg.tool_calls?.length && !sent && !nudged && claimsSent(msg.content)) {
+      nudged = true;
+      messages.push({ role: 'system', content: 'En este turno NO llamaste a enviar_mensaje, así que NO se envió nada. Si el usuario quiere enviarlo, llama ahora a enviar_mensaje. Si no, no digas que lo enviaste.' });
+      continue;
+    }
     if (!msg.tool_calls?.length) {                     // respuesta final en texto
       history.push({ role: 'assistant', content: msg.content });
       history = history.slice(-HISTORY_MAX);           // recortar la memoria
@@ -376,6 +388,7 @@ async function agent(text, heard = false) {
       let result;
       try { result = tool ? await tool.run(JSON.parse(call.function.arguments || '{}')) : 'ERROR: herramienta desconocida'; }
       catch (e) { result = `ERROR: ${e.message}`; }   // p. ej. Evolution caída al enviar
+      if (call.function.name === 'enviar_mensaje' && !/^(ERROR|CONFIRMAR)/.test(String(result))) sent = true;
       console.log(`tool ${call.function.name} → ${String(result).slice(0, 120)}`);
       messages.push({ role: 'tool', tool_call_id: call.id, content: String(result) });
     }
@@ -482,6 +495,11 @@ if (TEST) {
   assert.match(await TOOLS.enviar_mensaje.run({ para: 'familia', mensaje: 'hola' }), /^CONFIRMAR/);
   const progGrupo = await TOOLS.enviar_mensaje.run({ para: 'familia', mensaje: 'hola', cuando: '2099-01-01T08:00', confirmado: 'si' });
   assert.match(progGrupo, /^Programado/);
+  // Salvaguarda "dice que envió pero no envió"
+  assert.ok(claimsSent('He enviado el mensaje a Salomé Calle: «Hola»'));
+  assert.ok(claimsSent('Listo, ya le envié tu mensaje'));
+  assert.ok(!claimsSent('Aquí tienes el mensaje para Salomé. ¿Lo envío?'));
+  assert.ok(!claimsSent('Tienes 2 mensajes programados'));
   // El esquema que se manda a OpenAI: 6 herramientas, "cuando" opcional
   const schema = toolSchema();
   assert.equal(schema.length, 7);
